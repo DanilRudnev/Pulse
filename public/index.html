@@ -1,0 +1,721 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Pulse Messenger</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.9/babel.min.js"></script>
+<script src="https://cdn.socket.io/4.7.4/socket.io.min.js"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{
+  --bg:#0a0a0f;--surface:#12121a;--card:#1a1a26;--card-hover:#22222f;
+  --border:#2a2a3a;--border-light:#3a3a4f;--text:#e8e8f0;--text-muted:#8888a0;
+  --accent:#6c5ce7;--accent-light:#a29bfe;--accent-dark:#5a4bd1;
+  --green:#00d2a0;--red:#ff6b6b;--orange:#ffa94d;
+  --gradient:linear-gradient(135deg,#6c5ce7 0%,#a29bfe 50%,#74b9ff 100%);
+  --gradient-btn:linear-gradient(135deg,#6c5ce7,#8b7cf6);
+  --font:'DM Sans',sans-serif;--mono:'JetBrains Mono',monospace;
+}
+html,body,#root{height:100%;overflow:hidden}
+body{background:var(--bg);color:var(--text);font-family:var(--font)}
+::-webkit-scrollbar{width:5px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:var(--border);border-radius:4px}
+input,textarea{font-family:var(--font);background:var(--surface);color:var(--text);border:1.5px solid var(--border);border-radius:12px;padding:12px 16px;font-size:14px;outline:none;transition:all .2s;width:100%}
+input:focus,textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(108,92,231,.15)}
+input::placeholder,textarea::placeholder{color:var(--text-muted)}
+textarea{resize:none}
+button{font-family:var(--font);cursor:pointer}
+.btn{padding:10px 22px;border-radius:12px;border:none;font-size:14px;font-weight:600;transition:all .2s;display:inline-flex;align-items:center;gap:8px}
+.btn-p{background:var(--gradient-btn);color:#fff}
+.btn-p:hover{filter:brightness(1.1);transform:translateY(-1px);box-shadow:0 4px 20px rgba(108,92,231,.35)}
+.btn-g{background:transparent;color:var(--text-muted);border:1.5px solid var(--border)}
+.btn-g:hover{border-color:var(--accent);color:var(--text);background:rgba(108,92,231,.08)}
+.btn-d{background:var(--red);color:#fff}.btn-d:hover{filter:brightness(1.1)}
+.btn-sm{padding:6px 14px;font-size:12px;border-radius:10px}
+.btn-green{background:var(--green);color:#fff}.btn-green:hover{filter:brightness(1.1)}
+
+@keyframes fadeIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+@keyframes slideIn{from{opacity:0;transform:translateX(-16px)}to{opacity:1;transform:translateX(0)}}
+@keyframes scaleIn{from{opacity:0;transform:scale(.95)}to{opacity:1;transform:scale(1)}}
+@keyframes msgIn{from{opacity:0;transform:translateY(12px) scale(.97)}to{opacity:1;transform:translateY(0) scale(1)}}
+@keyframes glow{0%,100%{box-shadow:0 0 20px rgba(108,92,231,.15)}50%{box-shadow:0 0 40px rgba(108,92,231,.3)}}
+@keyframes pulse{0%,100%{opacity:.6}50%{opacity:1}}
+@keyframes shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
+@keyframes dotPulse{0%,80%,100%{opacity:.3}40%{opacity:1}}
+
+.verified-badge{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;background:var(--gradient-btn);border-radius:50%;margin-left:4px;flex-shrink:0}
+.verified-badge svg{width:11px;height:11px}
+
+.tab-bar{display:flex;gap:4px;background:var(--bg);border-radius:12px;padding:4px}
+.tab-bar button{flex:1;padding:10px;border-radius:10px;border:none;font-size:14px;font-weight:600;transition:all .2s;color:var(--text-muted);background:transparent}
+.tab-bar button.active{background:var(--gradient-btn);color:#fff}
+
+.notification-dot{position:absolute;top:-2px;right:-2px;width:10px;height:10px;background:var(--red);border-radius:50%;border:2px solid var(--surface)}
+
+.typing-dots span{display:inline-block;width:6px;height:6px;background:var(--text-muted);border-radius:50%;margin:0 1px;animation:dotPulse 1.4s infinite ease-in-out}
+.typing-dots span:nth-child(2){animation-delay:.2s}
+.typing-dots span:nth-child(3){animation-delay:.4s}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useRef, useCallback, useMemo } = React;
+
+const API = window.location.origin;
+const socket = io(API);
+
+// ── helpers ──
+const chatKeyFn = (a, b) => [a, b].sort().join("_");
+const fmt = ts => { const d = new Date(ts); return d.getHours().toString().padStart(2,"0") + ":" + d.getMinutes().toString().padStart(2,"0"); };
+const fmtDate = ts => new Date(ts).toLocaleDateString("ru",{day:"numeric",month:"short"});
+const hashColor = name => { let h=0; for(let i=0;i<name.length;i++) h=(h*31+name.charCodeAt(i))&0xffffff; return `hsl(${h%360},55%,55%)`; };
+
+const api = {
+  post: (url, body) => fetch(API+url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}).then(r=>r.json()),
+  get: url => fetch(API+url).then(r=>r.json()),
+  put: (url, body) => fetch(API+url,{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}).then(r=>r.json()),
+};
+
+// ── Icons ──
+function Ico({type,size=20}){
+  const s={width:size,height:size,fill:"none",stroke:"currentColor",strokeWidth:1.8,strokeLinecap:"round",strokeLinejoin:"round"};
+  const P={
+    send:<><path d="M22 2L11 13"/><path d="M22 2L15 22L11 13L2 9L22 2Z"/></>,
+    search:<><circle cx="11" cy="11" r="8"/><path d="M21 21L16.65 16.65"/></>,
+    user:<><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/></>,
+    back:<><path d="M19 12H5"/><path d="M12 19L5 12L12 5"/></>,
+    plus:<><path d="M12 5v14"/><path d="M5 12h14"/></>,
+    check:<><path d="M20 6L9 17L4 12"/></>,
+    x:<><path d="M18 6L6 18"/><path d="M6 6l12 12"/></>,
+    shield:<><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></>,
+    chat:<><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></>,
+    logout:<><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></>,
+    users:<><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87"/><path d="M16 3.13a4 4 0 010 7.75"/></>,
+    edit:<><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></>,
+    copy:<><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></>,
+    heart:<><path d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z"/></>,
+    userPlus:<><path d="M16 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></>,
+    userCheck:<><path d="M16 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="8.5" cy="7" r="4"/><polyline points="17 11 19 13 23 9"/></>,
+    bell:<><path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 01-3.46 0"/></>,
+    camera:<><path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z"/><circle cx="12" cy="13" r="4"/></>,
+    trash:<><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></>,
+  };
+  return <svg viewBox="0 0 24 24" style={s}>{P[type]}</svg>;
+}
+
+// ── Avatar ──
+function Avatar({name,photo,size=44,online}){
+  return <div style={{position:"relative",width:size,height:size,flexShrink:0}}>
+    {photo?<img src={photo} alt="" style={{width:size,height:size,borderRadius:"50%",objectFit:"cover"}}/>
+    :<div style={{width:size,height:size,borderRadius:"50%",background:hashColor(name||"?"),display:"flex",alignItems:"center",justifyContent:"center",fontSize:size*.4,fontWeight:700,color:"#fff",textTransform:"uppercase"}}>{(name||"?")[0]}</div>}
+    {online&&<div style={{position:"absolute",bottom:1,right:1,width:12,height:12,background:"var(--green)",borderRadius:"50%",border:"2.5px solid var(--surface)"}}/>}
+  </div>;
+}
+
+function Badge(){return <span className="verified-badge"><Ico type="check" size={11}/></span>}
+
+// ═══════════════════════════════════════
+// APP
+// ═══════════════════════════════════════
+function App(){
+  const [user, setUser] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(()=>{
+    const saved = localStorage.getItem("pulse_user");
+    if(saved){try{setUser(JSON.parse(saved))}catch{}}
+    setLoading(false);
+  },[]);
+
+  useEffect(()=>{
+    if(user){
+      localStorage.setItem("pulse_user",JSON.stringify(user));
+      socket.emit("auth",user.id);
+    }
+  },[user]);
+
+  const logout=()=>{localStorage.removeItem("pulse_user");setUser(null);socket.disconnect();socket.connect()};
+
+  if(loading) return <div style={{height:"100vh",display:"flex",alignItems:"center",justifyContent:"center"}}>
+    <div style={{color:"var(--text-muted)",fontSize:14}}>Загрузка...</div></div>;
+
+  return user ? <MainApp user={user} setUser={setUser} logout={logout}/> : <AuthPage onLogin={setUser}/>;
+}
+
+// ═══════════════════════════════════════
+// AUTH
+// ═══════════════════════════════════════
+function AuthPage({onLogin}){
+  const [mode,setMode]=useState("login");
+  const [code,setCode]=useState("");
+  const [name,setName]=useState("");
+  const [password,setPassword]=useState("");
+  const [error,setError]=useState("");
+  const [regResult,setRegResult]=useState(null);
+  const [loading,setLoading]=useState(false);
+
+  const register=async()=>{
+    if(!name.trim()||name.trim().length<2){setError("Имя не менее 2 символов");return}
+    setLoading(true);
+    const res=await api.post("/api/register",{name:name.trim(),password:password||null});
+    if(res.error){setError(res.error);setLoading(false);return}
+    setRegResult(res);setLoading(false);
+  };
+
+  const login=async()=>{
+    if(!code.trim()){setError("Введите код");return}
+    setLoading(true);
+    const res=await api.post("/api/login",{code:code.trim(),password:password||null});
+    if(res.error){setError(res.error);setLoading(false);return}
+    setLoading(false);onLogin(res.user);
+  };
+
+  return <div style={{height:"100vh",display:"flex",alignItems:"center",justifyContent:"center",
+    background:`radial-gradient(ellipse at 30% 20%,rgba(108,92,231,.12) 0%,transparent 50%),radial-gradient(ellipse at 70% 80%,rgba(116,185,255,.08) 0%,transparent 50%),var(--bg)`}}>
+    <div style={{width:420,maxWidth:"92vw",animation:"scaleIn .4s ease"}}>
+      <div style={{textAlign:"center",marginBottom:40}}>
+        <div style={{width:64,height:64,borderRadius:20,background:"var(--gradient)",display:"flex",alignItems:"center",justifyContent:"center",margin:"0 auto 16px",boxShadow:"0 8px 32px rgba(108,92,231,.3)",animation:"glow 3s ease-in-out infinite"}}>
+          <Ico type="chat" size={30}/>
+        </div>
+        <h1 style={{fontSize:28,fontWeight:700,background:"var(--gradient)",WebkitBackgroundClip:"text",WebkitTextFillColor:"transparent"}}>Pulse</h1>
+        <p style={{color:"var(--text-muted)",fontSize:14,marginTop:4}}>Защищённый мессенджер</p>
+      </div>
+
+      <div style={{background:"var(--surface)",borderRadius:20,border:"1px solid var(--border)",padding:32}}>
+        {regResult?<div style={{textAlign:"center",animation:"fadeIn .4s ease"}}>
+          <div style={{fontSize:40,marginBottom:12}}>🎉</div>
+          <h2 style={{fontSize:20,fontWeight:600,marginBottom:8}}>Добро пожаловать, {regResult.user.name}!</h2>
+          <p style={{color:"var(--text-muted)",fontSize:13,marginBottom:20}}>Сохраните ваш код для входа:</p>
+          <div style={{background:"var(--bg)",borderRadius:14,padding:"16px 20px",fontFamily:"var(--mono)",fontSize:22,fontWeight:600,letterSpacing:4,color:"var(--accent-light)",border:"1.5px dashed var(--accent)",marginBottom:20,position:"relative"}}>
+            {regResult.code}
+            <button onClick={()=>navigator.clipboard?.writeText(regResult.code)} style={{position:"absolute",right:12,top:"50%",transform:"translateY(-50%)",background:"none",border:"none",color:"var(--text-muted)",cursor:"pointer",padding:4}}>
+              <Ico type="copy" size={16}/>
+            </button>
+          </div>
+          <p style={{color:"var(--red)",fontSize:12,marginBottom:24}}>⚠ Код нельзя восстановить!</p>
+          <button className="btn btn-p" style={{width:"100%",justifyContent:"center",padding:14}} onClick={()=>onLogin(regResult.user)}>Войти в мессенджер</button>
+        </div>:<>
+          <div className="tab-bar" style={{marginBottom:28}}>
+            <button className={mode==="login"?"active":""} onClick={()=>{setMode("login");setError("")}}>Вход</button>
+            <button className={mode==="register"?"active":""} onClick={()=>{setMode("register");setError("")}}>Регистрация</button>
+          </div>
+
+          {mode==="login"?<div style={{animation:"fadeIn .3s ease"}}>
+            <label style={{fontSize:13,color:"var(--text-muted)",marginBottom:8,display:"block"}}>Код доступа</label>
+            <input value={code} onChange={e=>{setCode(e.target.value);setError("")}} placeholder="XXXXXXXX" onKeyDown={e=>e.key==="Enter"&&login()} style={{fontFamily:"var(--mono)",letterSpacing:2,fontSize:16,textAlign:"center",marginBottom:12}}/>
+            <label style={{fontSize:13,color:"var(--text-muted)",marginBottom:8,display:"block"}}>Пароль <span style={{opacity:.5}}>(если установлен)</span></label>
+            <input type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="••••••" onKeyDown={e=>e.key==="Enter"&&login()} style={{marginBottom:8}}/>
+            {error&&<p style={{color:"var(--red)",fontSize:12,marginBottom:8,animation:"shake .3s"}}>{error}</p>}
+            <button className="btn btn-p" style={{width:"100%",justifyContent:"center",padding:14,marginTop:12}} onClick={login} disabled={loading}>{loading?"Загрузка...":"Войти"}</button>
+          </div>:<div style={{animation:"fadeIn .3s ease"}}>
+            <label style={{fontSize:13,color:"var(--text-muted)",marginBottom:8,display:"block"}}>Ваше имя</label>
+            <input value={name} onChange={e=>{setName(e.target.value);setError("")}} placeholder="Как вас зовут?" style={{marginBottom:12}}/>
+            <label style={{fontSize:13,color:"var(--text-muted)",marginBottom:8,display:"block"}}>Пароль <span style={{opacity:.5}}>(опционально)</span></label>
+            <input type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="••••••" onKeyDown={e=>e.key==="Enter"&&register()} style={{marginBottom:8}}/>
+            {error&&<p style={{color:"var(--red)",fontSize:12,marginBottom:8,animation:"shake .3s"}}>{error}</p>}
+            <button className="btn btn-p" style={{width:"100%",justifyContent:"center",padding:14,marginTop:12}} onClick={register} disabled={loading}>{loading?"Создание...":"Получить код"}</button>
+          </div>}
+        </>}
+      </div>
+      <p style={{textAlign:"center",color:"var(--text-muted)",fontSize:11,marginTop:20,opacity:.5}}>Админ-код: ADMIN-0000</p>
+    </div>
+  </div>;
+}
+
+// ═══════════════════════════════════════
+// MAIN APP
+// ═══════════════════════════════════════
+function MainApp({user,setUser,logout}){
+  const [view,setView]=useState("chats");
+  const [activeChat,setActiveChat]=useState(null);
+  const [onlineList,setOnlineList]=useState([]);
+  const [allUsers,setAllUsers]=useState([]);
+  const [friends,setFriends]=useState({friends:[],pending:[],sent:[]});
+  const [messages,setMessages]=useState({});
+  const [typingUsers,setTypingUsers]=useState({});
+
+  const isOnline=uid=>onlineList.includes(uid);
+
+  // fetch all users
+  const refreshUsers=useCallback(async()=>{
+    const u=await api.get("/api/users");setAllUsers(u);
+  },[]);
+
+  const refreshFriends=useCallback(async()=>{
+    const f=await api.get("/api/friends/"+user.id);setFriends(f);
+  },[user.id]);
+
+  useEffect(()=>{refreshUsers();refreshFriends();const iv=setInterval(()=>{refreshUsers();refreshFriends()},8000);return()=>clearInterval(iv)},[refreshUsers,refreshFriends]);
+
+  // socket events
+  useEffect(()=>{
+    socket.on("online_users",setOnlineList);
+    socket.on("new_message",msg=>{
+      setMessages(prev=>{
+        const ck=msg.chat_key;
+        return {...prev,[ck]:[...(prev[ck]||[]),msg]};
+      });
+    });
+    socket.on("user_typing",({userId:uid})=>{
+      setTypingUsers(p=>({...p,[uid]:Date.now()}));
+      setTimeout(()=>setTypingUsers(p=>{const n={...p};delete n[uid];return n}),3000);
+    });
+    socket.on("friend_request",()=>refreshFriends());
+    socket.on("friend_accepted",()=>refreshFriends());
+    return()=>{socket.off("online_users");socket.off("new_message");socket.off("user_typing");socket.off("friend_request");socket.off("friend_accepted")};
+  },[refreshFriends]);
+
+  // load messages for a chat
+  const loadMessages=useCallback(async(otherId)=>{
+    const ck=chatKeyFn(user.id,otherId);
+    const msgs=await api.get("/api/messages/"+ck);
+    setMessages(prev=>({...prev,[ck]:msgs}));
+  },[user.id]);
+
+  const openChat=(uid)=>{setActiveChat(uid);setView("chat");loadMessages(uid);
+    socket.emit("mark_read",{chatKey:chatKeyFn(user.id,uid),userId:user.id});
+  };
+
+  const sendMessage=(toId,text)=>{socket.emit("send_message",{fromId:user.id,toId,text})};
+
+  const sendTyping=(toId)=>{socket.emit("typing",{fromId:user.id,toId})};
+
+  const usersMap=useMemo(()=>{const m={};allUsers.forEach(u=>m[u.id]=u);return m},[allUsers]);
+
+  // friends IDs set
+  const friendIds=useMemo(()=>new Set(friends.friends.map(f=>f.friend_id)),[friends.friends]);
+  const sentIds=useMemo(()=>new Set(friends.sent.map(f=>f.to_id)),[friends.sent]);
+
+  // chats with messages (only friends or existing conversations)
+  const chatList=useMemo(()=>{
+    const chats=[];
+    Object.entries(messages).forEach(([ck,msgs])=>{
+      if(!msgs.length)return;
+      const parts=ck.split("_");
+      const otherId=parts.find(p=>p!==user.id);
+      if(!otherId)return;
+      const lastMsg=msgs[msgs.length-1];
+      const unread=msgs.filter(m=>m.to_id===user.id&&!m.read).length;
+      chats.push({otherId,lastMsg,unread,messages:msgs});
+    });
+    // also add friends without messages
+    friendIds.forEach(fid=>{
+      if(!chats.find(c=>c.otherId===fid)){
+        chats.push({otherId:fid,lastMsg:null,unread:0,messages:[]});
+      }
+    });
+    chats.sort((a,b)=>(b.lastMsg?.ts||0)-(a.lastMsg?.ts||0));
+    return chats;
+  },[messages,user.id,friendIds]);
+
+  // load initial messages for all friends
+  useEffect(()=>{friendIds.forEach(fid=>loadMessages(fid))},[friendIds,loadMessages]);
+
+  const pendingCount=friends.pending.length;
+
+  return <div style={{height:"100vh",display:"flex",flexDirection:"column",background:"var(--bg)"}}>
+    {/* Header */}
+    <div style={{padding:"14px 20px",display:"flex",alignItems:"center",gap:12,borderBottom:"1px solid var(--border)",background:"var(--surface)",flexShrink:0}}>
+      {(view==="chat"||view==="editProfile")&&<button onClick={()=>setView(view==="editProfile"?"profile":"chats")} style={{background:"none",border:"none",color:"var(--text-muted)",padding:4}}><Ico type="back" size={22}/></button>}
+
+      <div style={{flex:1}}>
+        {view==="chat"&&activeChat&&usersMap[activeChat]?<div style={{display:"flex",alignItems:"center",gap:10}}>
+          <Avatar name={usersMap[activeChat].name} photo={usersMap[activeChat].photo} size={34} online={isOnline(activeChat)}/>
+          <div>
+            <div style={{display:"flex",alignItems:"center",fontSize:15,fontWeight:600}}>
+              {usersMap[activeChat].name}{usersMap[activeChat].verified?<Badge/>:null}
+            </div>
+            <div style={{fontSize:11,color:isOnline(activeChat)?"var(--green)":"var(--text-muted)"}}>
+              {typingUsers[activeChat]?"печатает...":isOnline(activeChat)?"онлайн":"офлайн"}
+            </div>
+          </div>
+        </div>:<h2 style={{fontSize:20,fontWeight:700,background:"var(--gradient)",WebkitBackgroundClip:"text",WebkitTextFillColor:"transparent"}}>
+          {{admin:"Админ-панель",profile:"Профиль",editProfile:"Редактировать",friends:"Друзья",findUsers:"Найти людей"}[view]||"Pulse"}
+        </h2>}
+      </div>
+    </div>
+
+    {/* Content */}
+    <div style={{flex:1,overflow:"auto"}}>
+      {view==="chats"&&<ChatList chats={chatList} usersMap={usersMap} user={user} isOnline={isOnline} openChat={openChat} setView={setView}/>}
+      {view==="chat"&&activeChat&&<ChatView user={user} recipientId={activeChat} messages={messages[chatKeyFn(user.id,activeChat)]||[]} usersMap={usersMap} sendMessage={sendMessage} sendTyping={sendTyping} typingUsers={typingUsers} isFriend={friendIds.has(activeChat)}/>}
+      {view==="friends"&&<FriendsView user={user} friends={friends} usersMap={usersMap} isOnline={isOnline} openChat={openChat} refreshFriends={refreshFriends} setView={setView}/>}
+      {view==="findUsers"&&<FindUsersView user={user} allUsers={allUsers} friendIds={friendIds} sentIds={sentIds} pendingIds={new Set(friends.pending.map(p=>p.from_id))} isOnline={isOnline} refreshFriends={refreshFriends} openChat={openChat}/>}
+      {view==="profile"&&<ProfileView user={user} onEdit={()=>setView("editProfile")}/>}
+      {view==="editProfile"&&<EditProfileView user={user} setUser={setUser} onDone={()=>setView("profile")}/>}
+      {view==="admin"&&user.is_admin&&<AdminView allUsers={allUsers} isOnline={isOnline} refreshUsers={refreshUsers}/>}
+    </div>
+
+    {/* Bottom Nav */}
+    {view!=="chat"&&view!=="editProfile"&&<div style={{display:"flex",borderTop:"1px solid var(--border)",background:"var(--surface)",padding:"8px 0 12px",flexShrink:0}}>
+      {[
+        {id:"chats",icon:"chat",label:"Чаты"},
+        {id:"friends",icon:"heart",label:"Друзья",badge:pendingCount},
+        {id:"profile",icon:"user",label:"Профиль"},
+        ...(user.is_admin?[{id:"admin",icon:"shield",label:"Админ"}]:[]),
+      ].map(t=><button key={t.id} onClick={()=>setView(t.id)} style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",gap:2,background:"none",border:"none",padding:"6px 0",color:view===t.id||((t.id==="friends")&&view==="findUsers")?"var(--accent)":"var(--text-muted)",transition:"color .2s",position:"relative"}}>
+        <div style={{position:"relative"}}><Ico type={t.icon} size={22}/>{t.badge>0&&<span className="notification-dot"/>}</div>
+        <span style={{fontSize:11,fontWeight:500}}>{t.label}</span>
+      </button>)}
+      <button onClick={logout} style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",gap:2,background:"none",border:"none",padding:"6px 0",color:"var(--text-muted)"}}>
+        <Ico type="logout" size={22}/><span style={{fontSize:11,fontWeight:500}}>Выход</span>
+      </button>
+    </div>}
+  </div>;
+}
+
+// ── Chat List ──
+function ChatList({chats,usersMap,user,isOnline,openChat,setView}){
+  return <div style={{padding:12}}>
+    <div style={{display:"flex",gap:8,marginBottom:12}}>
+      <button className="btn btn-g" style={{flex:1,justifyContent:"center",padding:12}} onClick={()=>setView("findUsers")}>
+        <Ico type="userPlus" size={18}/> Найти людей
+      </button>
+    </div>
+    {chats.length===0&&<div style={{textAlign:"center",padding:"60px 20px",color:"var(--text-muted)"}}>
+      <div style={{fontSize:48,marginBottom:12,opacity:.5}}>💬</div>
+      <p style={{fontSize:15,fontWeight:500}}>Пока нет чатов</p>
+      <p style={{fontSize:13,marginTop:4}}>Добавьте друзей и начните общение!</p>
+    </div>}
+    {chats.map(({otherId,lastMsg,unread},i)=>{
+      const other=usersMap[otherId];
+      if(!other)return null;
+      return <div key={otherId} onClick={()=>openChat(otherId)} style={{display:"flex",alignItems:"center",gap:14,padding:"14px 16px",borderRadius:16,cursor:"pointer",transition:"all .2s",animation:`slideIn .3s ease ${i*0.05}s both`}}
+        onMouseEnter={e=>e.currentTarget.style.background="var(--card)"} onMouseLeave={e=>e.currentTarget.style.background="transparent"}>
+        <Avatar name={other.name} photo={other.photo} size={50} online={isOnline(otherId)}/>
+        <div style={{flex:1,minWidth:0}}>
+          <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:3}}>
+            <div style={{display:"flex",alignItems:"center",fontWeight:600,fontSize:15}}>
+              {other.name}{other.verified?<Badge/>:null}
+            </div>
+            <span style={{fontSize:11,color:"var(--text-muted)"}}>{lastMsg?fmt(lastMsg.ts):""}</span>
+          </div>
+          <div style={{display:"flex",alignItems:"center",justifyContent:"space-between"}}>
+            <div style={{fontSize:13,color:"var(--text-muted)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",flex:1}}>
+              {lastMsg?(lastMsg.from_id===user.id?"Вы: ":"")+lastMsg.text:"Начните разговор 👋"}
+            </div>
+            {unread>0&&<div style={{background:"var(--accent)",color:"#fff",fontSize:11,fontWeight:700,borderRadius:10,padding:"2px 8px",marginLeft:8,flexShrink:0}}>{unread}</div>}
+          </div>
+        </div>
+      </div>;
+    })}
+  </div>;
+}
+
+// ── Chat View ──
+function ChatView({user,recipientId,messages,usersMap,sendMessage,sendTyping,typingUsers,isFriend}){
+  const [text,setText]=useState("");
+  const bottomRef=useRef(null);
+  const typingTimeout=useRef(null);
+
+  useEffect(()=>{bottomRef.current?.scrollIntoView({behavior:"smooth"})},[messages.length]);
+
+  const send=()=>{if(!text.trim())return;sendMessage(recipientId,text.trim());setText("")};
+
+  const handleType=e=>{
+    setText(e.target.value);
+    if(!typingTimeout.current){sendTyping(recipientId);typingTimeout.current=setTimeout(()=>{typingTimeout.current=null},2000)}
+  };
+
+  // group messages by date
+  let lastDate="";
+
+  return <div style={{display:"flex",flexDirection:"column",height:"100%"}}>
+    <div style={{flex:1,overflow:"auto",padding:"16px 12px"}}>
+      {!isFriend&&<div style={{textAlign:"center",padding:"12px",margin:"0 0 12px",background:"rgba(108,92,231,.08)",borderRadius:12,fontSize:13,color:"var(--text-muted)"}}>
+        Этот пользователь не в друзьях. Добавьте его, чтобы общаться.
+      </div>}
+      {messages.length===0&&<div style={{textAlign:"center",padding:"60px 20px",color:"var(--text-muted)"}}>
+        <p style={{fontSize:14}}>Начните разговор! 👋</p>
+      </div>}
+      {messages.map((msg,i)=>{
+        const mine=msg.from_id===user.id;
+        const sender=usersMap[msg.from_id];
+        const dateStr=fmtDate(msg.ts);
+        let showDate=false;
+        if(dateStr!==lastDate){showDate=true;lastDate=dateStr}
+        return <React.Fragment key={msg.id||i}>
+          {showDate&&<div style={{textAlign:"center",margin:"16px 0 8px",fontSize:11,color:"var(--text-muted)"}}>{dateStr}</div>}
+          <div style={{display:"flex",justifyContent:mine?"flex-end":"flex-start",marginBottom:4,animation:`msgIn .25s ease ${Math.min(i*.02,.2)}s both`}}>
+            <div style={{maxWidth:"75%",padding:"10px 16px",borderRadius:mine?"18px 18px 4px 18px":"18px 18px 18px 4px",background:mine?"var(--gradient-btn)":"var(--card)",color:mine?"#fff":"var(--text)",fontSize:14,lineHeight:1.5,boxShadow:mine?"0 2px 12px rgba(108,92,231,.2)":"none"}}>
+              {!mine&&sender&&<div style={{fontSize:11,fontWeight:600,color:"var(--accent-light)",marginBottom:2,display:"flex",alignItems:"center"}}>
+                {sender.name}{sender.verified&&<Badge/>}
+              </div>}
+              <div style={{wordBreak:"break-word"}}>{msg.text}</div>
+              <div style={{fontSize:10,marginTop:4,opacity:.6,textAlign:"right"}}>{fmt(msg.ts)}</div>
+            </div>
+          </div>
+        </React.Fragment>;
+      })}
+      {typingUsers[recipientId]&&<div style={{display:"flex",marginBottom:4}}>
+        <div style={{padding:"10px 18px",borderRadius:"18px 18px 18px 4px",background:"var(--card)"}}>
+          <div className="typing-dots"><span/><span/><span/></div>
+        </div>
+      </div>}
+      <div ref={bottomRef}/>
+    </div>
+
+    {isFriend?<div style={{padding:"12px 12px 16px",borderTop:"1px solid var(--border)",display:"flex",gap:10,alignItems:"flex-end",background:"var(--surface)"}}>
+      <textarea value={text} onChange={handleType} placeholder="Сообщение..." rows={1}
+        onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();send()}}}
+        style={{flex:1,borderRadius:16,padding:"12px 16px",maxHeight:120,fontSize:14,lineHeight:1.4}}/>
+      <button onClick={send} style={{width:44,height:44,borderRadius:14,border:"none",background:text.trim()?"var(--gradient-btn)":"var(--card)",color:text.trim()?"#fff":"var(--text-muted)",display:"flex",alignItems:"center",justifyContent:"center",transition:"all .2s",flexShrink:0}}>
+        <Ico type="send" size={20}/>
+      </button>
+    </div>:<div style={{padding:"16px",textAlign:"center",borderTop:"1px solid var(--border)",background:"var(--surface)",color:"var(--text-muted)",fontSize:13}}>
+      Добавьте пользователя в друзья, чтобы отправить сообщение
+    </div>}
+  </div>;
+}
+
+// ── Friends View ──
+function FriendsView({user,friends,usersMap,isOnline,openChat,refreshFriends,setView}){
+  const decline=async(id)=>{await api.post("/api/friends/decline",{friendshipId:id});refreshFriends()};
+  const accept=async(id)=>{await api.post("/api/friends/accept",{friendshipId:id});refreshFriends()};
+  const remove=async(fid)=>{await api.post("/api/friends/remove",{userId:user.id,friendId:fid});refreshFriends()};
+
+  return <div style={{padding:12}}>
+    <button className="btn btn-g" style={{width:"100%",justifyContent:"center",padding:12,marginBottom:16}} onClick={()=>setView("findUsers")}>
+      <Ico type="userPlus" size={18}/> Найти людей
+    </button>
+
+    {/* Pending requests */}
+    {friends.pending.length>0&&<>
+      <h3 style={{fontSize:14,fontWeight:600,color:"var(--orange)",marginBottom:10,display:"flex",alignItems:"center",gap:6}}>
+        <Ico type="bell" size={16}/>Заявки в друзья ({friends.pending.length})
+      </h3>
+      {friends.pending.map((req,i)=>{
+        const u=usersMap[req.from_id];
+        return <div key={req.id} style={{display:"flex",alignItems:"center",gap:12,padding:"12px 14px",background:"var(--surface)",borderRadius:14,marginBottom:6,border:"1px solid var(--border)",animation:`fadeIn .3s ease ${i*.05}s both`}}>
+          <Avatar name={req.from_name} photo={req.from_photo} size={44} online={isOnline(req.from_id)}/>
+          <div style={{flex:1}}>
+            <div style={{display:"flex",alignItems:"center",fontWeight:600,fontSize:14}}>
+              {req.from_name}{req.from_verified?<Badge/>:null}
+            </div>
+            <div style={{fontSize:12,color:"var(--text-muted)"}}>Хочет добавить вас в друзья</div>
+          </div>
+          <div style={{display:"flex",gap:6}}>
+            <button className="btn btn-sm btn-green" onClick={()=>accept(req.id)}><Ico type="check" size={14}/></button>
+            <button className="btn btn-sm btn-d" onClick={()=>decline(req.id)}><Ico type="x" size={14}/></button>
+          </div>
+        </div>;
+      })}
+      <div style={{height:16}}/>
+    </>}
+
+    {/* Sent */}
+    {friends.sent.length>0&&<>
+      <h3 style={{fontSize:13,fontWeight:600,color:"var(--text-muted)",marginBottom:10}}>Отправленные ({friends.sent.length})</h3>
+      {friends.sent.map(req=><div key={req.id} style={{display:"flex",alignItems:"center",gap:12,padding:"10px 14px",background:"var(--surface)",borderRadius:14,marginBottom:4,border:"1px solid var(--border)"}}>
+        <Avatar name={req.to_name} photo={req.to_photo} size={38}/>
+        <div style={{flex:1,fontSize:14,fontWeight:500}}>{req.to_name}</div>
+        <span style={{fontSize:12,color:"var(--text-muted)"}}>Ожидание...</span>
+        <button className="btn btn-sm btn-d" onClick={()=>decline(req.id)} style={{padding:"4px 10px"}}><Ico type="x" size={12}/></button>
+      </div>)}
+      <div style={{height:16}}/>
+    </>}
+
+    {/* Friends list */}
+    <h3 style={{fontSize:14,fontWeight:600,color:"var(--text-muted)",marginBottom:10}}>
+      Друзья ({friends.friends.length})
+    </h3>
+    {friends.friends.length===0&&<div style={{textAlign:"center",padding:"40px 20px",color:"var(--text-muted)"}}>
+      <div style={{fontSize:40,marginBottom:8,opacity:.5}}>🤝</div>
+      <p style={{fontSize:14}}>Пока нет друзей</p>
+    </div>}
+    {friends.friends.map((f,i)=>{
+      const other=usersMap[f.friend_id];
+      if(!other)return null;
+      return <div key={f.id} style={{display:"flex",alignItems:"center",gap:12,padding:"12px 14px",borderRadius:14,marginBottom:4,cursor:"pointer",transition:"background .2s",animation:`fadeIn .3s ease ${i*.04}s both`}}
+        onMouseEnter={e=>e.currentTarget.style.background="var(--card)"} onMouseLeave={e=>e.currentTarget.style.background="transparent"}>
+        <div onClick={()=>openChat(f.friend_id)} style={{display:"flex",alignItems:"center",gap:12,flex:1}}>
+          <Avatar name={other.name} photo={other.photo} size={44} online={isOnline(f.friend_id)}/>
+          <div>
+            <div style={{display:"flex",alignItems:"center",fontWeight:600,fontSize:14}}>
+              {other.name}{other.verified&&<Badge/>}
+            </div>
+            <div style={{fontSize:12,color:isOnline(f.friend_id)?"var(--green)":"var(--text-muted)"}}>
+              {isOnline(f.friend_id)?"онлайн":"офлайн"}
+            </div>
+          </div>
+        </div>
+        <div style={{display:"flex",gap:6}}>
+          <button className="btn btn-sm btn-p" onClick={()=>openChat(f.friend_id)}><Ico type="chat" size={14}/></button>
+          <button className="btn btn-sm btn-g" onClick={()=>remove(f.friend_id)} style={{color:"var(--red)",borderColor:"var(--red)"}}><Ico type="trash" size={14}/></button>
+        </div>
+      </div>;
+    })}
+  </div>;
+}
+
+// ── Find Users ──
+function FindUsersView({user,allUsers,friendIds,sentIds,pendingIds,isOnline,refreshFriends,openChat}){
+  const [search,setSearch]=useState("");
+  const filtered=allUsers.filter(u=>u.id!==user.id&&u.name.toLowerCase().includes(search.toLowerCase()));
+
+  const addFriend=async(toId)=>{
+    await api.post("/api/friends/request",{fromId:user.id,toId});
+    refreshFriends();
+  };
+
+  return <div style={{padding:12}}>
+    <div style={{position:"relative",marginBottom:16}}>
+      <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Поиск по имени..." style={{paddingLeft:42}}/>
+      <div style={{position:"absolute",left:14,top:"50%",transform:"translateY(-50%)",color:"var(--text-muted)"}}><Ico type="search" size={18}/></div>
+    </div>
+    {filtered.length===0&&<div style={{textAlign:"center",padding:40,color:"var(--text-muted)",fontSize:14}}>Никого не найдено</div>}
+    {filtered.map((u,i)=>{
+      const isFriend=friendIds.has(u.id);
+      const isSent=sentIds.has(u.id);
+      const isPending=pendingIds.has(u.id);
+      return <div key={u.id} style={{display:"flex",alignItems:"center",gap:12,padding:"12px 14px",borderRadius:14,marginBottom:4,animation:`fadeIn .3s ease ${i*.04}s both`,transition:"background .2s"}}
+        onMouseEnter={e=>e.currentTarget.style.background="var(--card)"} onMouseLeave={e=>e.currentTarget.style.background="transparent"}>
+        <Avatar name={u.name} photo={u.photo} size={44} online={isOnline(u.id)}/>
+        <div style={{flex:1}}>
+          <div style={{display:"flex",alignItems:"center",fontWeight:600,fontSize:14}}>
+            {u.name}{u.verified?<Badge/>:null}
+            {u.is_admin?<span style={{fontSize:10,background:"var(--accent)",color:"#fff",padding:"2px 8px",borderRadius:6,marginLeft:6}}>ADMIN</span>:null}
+          </div>
+          <div style={{fontSize:12,color:"var(--text-muted)"}}>{u.bio||"Нет описания"}</div>
+        </div>
+        {isFriend?<button className="btn btn-sm btn-p" onClick={()=>openChat(u.id)}><Ico type="chat" size={14}/> Чат</button>
+        :isSent?<span style={{fontSize:12,color:"var(--text-muted)",padding:"6px 14px"}}>Отправлено</span>
+        :isPending?<span style={{fontSize:12,color:"var(--orange)",padding:"6px 14px"}}>Ждёт ответа</span>
+        :<button className="btn btn-sm btn-g" onClick={()=>addFriend(u.id)}><Ico type="userPlus" size={14}/> Добавить</button>}
+      </div>;
+    })}
+  </div>;
+}
+
+// ── Profile ──
+function ProfileView({user,onEdit}){
+  return <div style={{padding:"24px 16px",animation:"fadeIn .4s ease"}}>
+    <div style={{textAlign:"center",marginBottom:32}}>
+      <Avatar name={user.name} photo={user.photo} size={96}/>
+      <div style={{display:"flex",alignItems:"center",justifyContent:"center",gap:4,marginTop:16}}>
+        <h2 style={{fontSize:24,fontWeight:700}}>{user.name}</h2>
+        {user.verified?<Badge/>:null}
+      </div>
+      <p style={{color:"var(--text-muted)",fontSize:14,marginTop:4}}>{user.bio||"Нет описания"}</p>
+    </div>
+    <div style={{background:"var(--surface)",borderRadius:16,border:"1px solid var(--border)",padding:20,marginBottom:16}}>
+      {[["Код доступа",<span style={{fontFamily:"var(--mono)",fontSize:14,color:"var(--accent-light)",letterSpacing:2}}>{user.code}</span>],
+        ["Статус",<span style={{fontSize:13,color:user.verified?"var(--green)":"var(--text-muted)"}}>{user.verified?"✓ Подтверждён":"Не подтверждён"}</span>],
+        ["Регистрация",<span style={{fontSize:13,color:"var(--text-muted)"}}>{new Date(user.created_at).toLocaleDateString("ru")}</span>],
+      ].map(([label,val],i)=><div key={i} style={{display:"flex",justifyContent:"space-between",alignItems:"center",...(i<2?{marginBottom:16}:{})}}>
+        <span style={{color:"var(--text-muted)",fontSize:13}}>{label}</span>{val}
+      </div>)}
+    </div>
+    <button className="btn btn-g" style={{width:"100%",justifyContent:"center",padding:14}} onClick={onEdit}>
+      <Ico type="edit" size={16}/> Редактировать профиль
+    </button>
+  </div>;
+}
+
+// ── Edit Profile ──
+function EditProfileView({user,setUser,onDone}){
+  const [name,setName]=useState(user.name);
+  const [bio,setBio]=useState(user.bio||"");
+  const [photo,setPhoto]=useState(user.photo||"");
+  const [uploading,setUploading]=useState(false);
+  const fileRef=useRef(null);
+
+  const uploadAvatar=async(e)=>{
+    const file=e.target.files?.[0];if(!file)return;
+    setUploading(true);
+    const fd=new FormData();fd.append("avatar",file);
+    try{
+      const res=await fetch(API+"/api/upload-avatar",{method:"POST",body:fd}).then(r=>r.json());
+      if(res.url)setPhoto(res.url);
+    }catch{}
+    setUploading(false);
+  };
+
+  const save=async()=>{
+    const updated=await api.put("/api/users/"+user.id,{name:name.trim()||user.name,bio:bio.trim(),photo:photo||null});
+    setUser(updated);onDone();
+  };
+
+  return <div style={{padding:"24px 16px",animation:"fadeIn .3s ease"}}>
+    <div style={{textAlign:"center",marginBottom:28}}>
+      <div style={{position:"relative",display:"inline-block"}}>
+        <Avatar name={name} photo={photo||null} size={80}/>
+        <button onClick={()=>fileRef.current?.click()} style={{position:"absolute",bottom:-4,right:-4,width:32,height:32,borderRadius:"50%",background:"var(--gradient-btn)",border:"3px solid var(--bg)",display:"flex",alignItems:"center",justifyContent:"center",cursor:"pointer",color:"#fff"}}>
+          <Ico type="camera" size={14}/>
+        </button>
+        <input ref={fileRef} type="file" accept="image/*" onChange={uploadAvatar} style={{display:"none"}}/>
+      </div>
+      {uploading&&<div style={{fontSize:12,color:"var(--text-muted)",marginTop:8}}>Загрузка...</div>}
+    </div>
+    <div style={{marginBottom:16}}>
+      <label style={{fontSize:13,color:"var(--text-muted)",marginBottom:6,display:"block"}}>Имя</label>
+      <input value={name} onChange={e=>setName(e.target.value)}/>
+    </div>
+    <div style={{marginBottom:16}}>
+      <label style={{fontSize:13,color:"var(--text-muted)",marginBottom:6,display:"block"}}>Описание</label>
+      <textarea value={bio} onChange={e=>setBio(e.target.value)} rows={3} placeholder="Расскажите о себе..."/>
+    </div>
+    <div style={{marginBottom:24}}>
+      <label style={{fontSize:13,color:"var(--text-muted)",marginBottom:6,display:"block"}}>URL фото (или загрузите выше)</label>
+      <input value={photo} onChange={e=>setPhoto(e.target.value)} placeholder="https://..."/>
+    </div>
+    <button className="btn btn-p" style={{width:"100%",justifyContent:"center",padding:14}} onClick={save}>Сохранить</button>
+  </div>;
+}
+
+// ── Admin ──
+function AdminView({allUsers,isOnline,refreshUsers}){
+  const [stats,setStats]=useState({total:0,online:0,verified:0,totalMessages:0});
+  useEffect(()=>{api.get("/api/admin/stats").then(setStats)},[allUsers]);
+
+  const toggleVerify=async(u)=>{
+    await api.post("/api/admin/verify",{userId:u.id,verified:!u.verified});
+    refreshUsers();
+  };
+
+  return <div style={{padding:16,animation:"fadeIn .4s ease"}}>
+    <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:20}}>
+      {[
+        {label:"Всего",value:stats.total,icon:"users",color:"var(--accent)"},
+        {label:"Онлайн",value:stats.online,icon:"userCheck",color:"var(--green)"},
+        {label:"Верифицир.",value:stats.verified,icon:"check",color:"var(--orange)"},
+        {label:"Сообщений",value:stats.totalMessages,icon:"chat",color:"var(--accent-light)"},
+      ].map(s=><div key={s.label} style={{background:"var(--surface)",borderRadius:16,border:"1px solid var(--border)",padding:"20px 16px",textAlign:"center"}}>
+        <div style={{color:s.color,marginBottom:8}}><Ico type={s.icon} size={24}/></div>
+        <div style={{fontSize:28,fontWeight:700,color:s.color}}>{s.value}</div>
+        <div style={{fontSize:12,color:"var(--text-muted)",marginTop:2}}>{s.label}</div>
+      </div>)}
+    </div>
+
+    <h3 style={{fontSize:15,fontWeight:600,marginBottom:12,color:"var(--text-muted)"}}>Пользователи</h3>
+    {allUsers.map((u,i)=><div key={u.id} style={{display:"flex",alignItems:"center",gap:12,padding:"12px 14px",background:"var(--surface)",borderRadius:14,marginBottom:6,border:"1px solid var(--border)",animation:`fadeIn .3s ease ${i*.04}s both`}}>
+      <Avatar name={u.name} photo={u.photo} size={40} online={isOnline(u.id)}/>
+      <div style={{flex:1,minWidth:0}}>
+        <div style={{display:"flex",alignItems:"center",fontWeight:600,fontSize:14}}>
+          {u.name}{u.verified?<Badge/>:null}
+          {u.is_admin?<span style={{fontSize:10,background:"var(--accent)",color:"#fff",padding:"2px 8px",borderRadius:6,marginLeft:6}}>ADMIN</span>:null}
+        </div>
+        <div style={{fontSize:11,color:"var(--text-muted)"}}>
+          {isOnline(u.id)?<span style={{color:"var(--green)"}}>● онлайн</span>:"офлайн"}
+          <span style={{margin:"0 6px"}}>·</span>
+          <span style={{fontFamily:"var(--mono)",fontSize:10}}>{u.code}</span>
+        </div>
+      </div>
+      {!u.is_admin&&<button className={`btn btn-sm ${u.verified?"btn-d":"btn-p"}`} onClick={()=>toggleVerify(u)}>
+        {u.verified?"Снять ✓":"Дать ✓"}
+      </button>}
+    </div>)}
+  </div>;
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+</script>
+</body>
+</html>
